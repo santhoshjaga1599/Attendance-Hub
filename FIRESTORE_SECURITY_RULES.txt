@@ -1,0 +1,115 @@
+/**
+ * Firebase Firestore Security Rules
+ * Secure database access for the QR Attendance System
+ * 
+ * These rules ensure:
+ * 1. Students can only read/write their own records
+ * 2. Teachers can create sessions and view attendance
+ * 3. Admins can approve devices
+ * 4. Proper field-level protection
+ */
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ============================================
+    // Students Collection
+    // ============================================
+    match /students/{studentId} {
+      // Students can read their own profile
+      allow read: if request.auth.uid == studentId || 
+                     request.auth.token.role == 'admin' ||
+                     request.auth.token.role == 'teacher';
+      
+      // Students cannot write; admin approves devices
+      allow write: if request.auth.token.role == 'admin';
+    }
+    
+    // ============================================
+    // Staff Collection
+    // ============================================
+    match /staff/{staffId} {
+      // Anyone authenticated can read staff info
+      allow read: if request.auth != null;
+      
+      // Only admins can write staff records
+      allow write: if request.auth.token.role == 'admin';
+    }
+    
+    // ============================================
+    // Device Requests Collection
+    // ============================================
+    match /deviceRequests/{requestId} {
+      // Students can read their own requests
+      allow read: if request.resource.data.studentId == request.auth.uid ||
+                     request.auth.token.role == 'admin';
+      
+      // Students can create device requests
+      allow create: if request.auth != null &&
+                       request.resource.data.studentId == request.auth.uid &&
+                       request.resource.data.status == 'pending';
+      
+      // Only admins can update (approve) requests
+      allow update: if request.auth.token.role == 'admin' &&
+                       resource.data.status == 'pending' &&
+                       request.resource.data.status == 'approved';
+      
+      // Admins can delete
+      allow delete: if request.auth.token.role == 'admin';
+    }
+    
+    // ============================================
+    // Sessions Collection
+    // ============================================
+    match /sessions/{sessionId} {
+      // Anyone authenticated can read sessions
+      allow read: if request.auth != null;
+      
+      // Only teachers/admins can create sessions
+      allow create: if request.auth.token.role == 'teacher' ||
+                       request.auth.token.role == 'admin';
+      
+      // Only session creator can update/close
+      allow update: if request.auth.token.role == 'teacher' ||
+                       request.auth.token.role == 'admin';
+      
+      // Only admins can delete
+      allow delete: if request.auth.token.role == 'admin';
+    }
+    
+    // ============================================
+    // Attendance Collection (Sub-collection)
+    // ============================================
+    match /attendance/{sessionId}/students/{studentId} {
+      // Students can read their own attendance
+      allow read: if request.auth.uid == studentId ||
+                     request.auth.token.role == 'teacher' ||
+                     request.auth.token.role == 'admin';
+      
+      // Students can write their own attendance (mark)
+      allow create: if request.auth.uid == studentId &&
+                       // Prevent duplicate
+                       !exists(/databases/$(database)/documents/attendance/$(sessionId)/students/$(studentId));
+      
+      // Only admins can update/delete
+      allow update: if request.auth.token.role == 'admin';
+      allow delete: if request.auth.token.role == 'admin';
+    }
+    
+    // ============================================
+    // Attendance Session Stats (if needed)
+    // ============================================
+    match /attendance/{sessionId}/stats/{statsId} {
+      allow read: if request.auth != null;
+      allow write: if request.auth.token.role == 'admin';
+    }
+    
+    // ============================================
+    // Deny all other access
+    // ============================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
